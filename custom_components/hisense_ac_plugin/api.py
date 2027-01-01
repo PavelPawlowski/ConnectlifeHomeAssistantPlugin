@@ -16,6 +16,7 @@ import hmac
 import aiohttp
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from .const import (
     API_BASE_URL,
@@ -34,7 +35,7 @@ from .oauth2 import OAuth2Session
 from .websocket import HisenseWebSocket
 from .devices import get_device_parser, BaseBeanParser, BaseDeviceParser, SplitWater035699Parser, Humidity007Parser, \
     Split006299Parser
-from .models import DeviceInfo, HisenseApiError
+from .models import DeviceInfo, HisenseApiError, describe_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -416,6 +417,8 @@ class HisenseApiClient:
     ) -> dict:
         """Make an API request."""
         _LOGGER.debug("Making API request: %s %s", method, endpoint)
+        # Numbers only, for the error log: response content may echo the token
+        http_status = None
         try:
             # Ensure token is valid
             await self.oauth_session.async_ensure_token_valid()
@@ -508,6 +511,7 @@ class HisenseApiClient:
                 data=data,
                 headers=headers
             ) as resp:
+                http_status = resp.status
                 response_text = await resp.text()
                 
                 # Log response details
@@ -527,7 +531,13 @@ class HisenseApiClient:
                 try:
                     response_data = json.loads(response_text)
                 except json.JSONDecodeError as err:
-                    _LOGGER.error("Failed to parse response as JSON: %s", err)
+                    # Not the exception itself: it holds the whole response body
+                    _LOGGER.error(
+                        "Failed to parse response as JSON: %s at line %d column %d",
+                        err.msg,
+                        err.lineno,
+                        err.colno,
+                    )
                     raise HisenseApiError(f"Invalid JSON response: {response_text}")
                     
                 if not isinstance(response_data, dict):
@@ -540,10 +550,18 @@ class HisenseApiClient:
                 return response_data
                 
         except aiohttp.ClientError as err:
-            _LOGGER.error("HTTP request failed: %s", err)
+            _LOGGER.error(
+                "HTTP request failed: %s http_status=%s",
+                describe_error(err),
+                http_status,
+            )
             raise HisenseApiError(f"HTTP request failed: {err}")
         except Exception as err:
-            _LOGGER.error("API request failed: %s", err)
+            _LOGGER.error(
+                "API request failed: %s http_status=%s",
+                describe_error(err),
+                http_status,
+            )
             raise HisenseApiError(f"API request failed: {err}")
 
     async def _get_system_parameters(self) -> dict[str, Any]:

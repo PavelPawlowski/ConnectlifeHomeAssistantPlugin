@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import DOMAIN
-from .models import ApiClientProtocol, NotificationInfo
+from .models import ApiClientProtocol, NotificationInfo, describe_error
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ class HisenseWebSocket:
             _LOGGER.debug("Phone code registration %s", "successful" if success else "failed")
             return success
         except Exception as err:
-            _LOGGER.error("Failed to register phone code: %s", err)
+            _LOGGER.error("Failed to register phone code: %s", describe_error(err))
             return False
 
     async def _get_notification_info(self, phone_code: str) -> Optional[NotificationInfo]:
@@ -84,7 +84,7 @@ class HisenseWebSocket:
                          notification_info.push_server_ssl_port if notification_info else "N/A")
             return notification_info
         except Exception as err:
-            _LOGGER.error("Failed to get notification info: %s", err)
+            _LOGGER.error("Failed to get notification info: %s", describe_error(err))
             return None
 
     async def _connect_ws_loop(self) -> None:
@@ -141,7 +141,11 @@ class HisenseWebSocket:
                 
                 self._fail_count += 1
                 retry_delay = min(60, 5 * (2 ** (self._fail_count - 1)))
-                _LOGGER.error("WebSocket connection failed. Retrying in %ds: %s", retry_delay, err)
+                _LOGGER.error(
+                    "WebSocket connection failed. Retrying in %ds: %s",
+                    retry_delay,
+                    describe_error(err),
+                )
                 
                 # Invalidate info to force a refresh on next attempt after multiple failures
                 if self._fail_count >= self._max_fails:

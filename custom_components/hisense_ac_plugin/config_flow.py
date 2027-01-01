@@ -14,7 +14,11 @@ from homeassistant.const import CONF_NAME
 from homeassistant.config_entries import ConfigEntry, OptionsFlow
 
 from .const import DOMAIN, OAUTH2_AUTHORIZE, OAUTH2_TOKEN, CLIENT_ID, CLIENT_SECRET
-from .oauth2 import HisenseOAuth2Implementation, OAUTH2_CALLBACK_URL
+from .oauth2 import (
+    OAUTH2_CALLBACK_URL,
+    HisenseOAuth2Implementation,
+    async_refresh_entry_token,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,7 +27,7 @@ class HisenseOptionsFlowHandler(OptionsFlow):
 
     def __init__(self, config_entry: ConfigEntry) -> None:
         """Initialize options flow."""
-        self.config_entry = config_entry
+        self._entry = config_entry
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Manage options."""
@@ -31,7 +35,13 @@ class HisenseOptionsFlowHandler(OptionsFlow):
         description_placeholders = {"message": ""}  # Initialize with empty message
 
         if user_input is not None:
-            coordinator = self.hass.data[DOMAIN][self.config_entry.entry_id]
+            # No coordinator exists unless setup succeeded (e.g. in setup_retry)
+            coordinator = self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id)
+            if coordinator is None and (
+                user_input.get("refresh_devices") or user_input.get("refresh_token")
+            ):
+                errors["base"] = "not_loaded"
+                user_input = {}
 
             if user_input.get("refresh_devices", False):
                 try:
@@ -42,39 +52,27 @@ class HisenseOptionsFlowHandler(OptionsFlow):
                     await coordinator.async_refresh()
                     description_placeholders["message"] = "Device list has been refreshed"
                 except Exception as err:
-                    _LOGGER.error("Failed to refresh device list: %s", err)
+                    _LOGGER.error("Failed to refresh device list: type=%s", type(err).__name__)
                     errors["base"] = "refresh_failed"
 
             if user_input.get("refresh_token", False):
                 try:
-                    # Record token before refresh
-                    old_token = coordinator.api_client.oauth_session.token.get("access_token", "")[-10:]
-                    _LOGGER.debug("Token before refresh: ...%s", old_token)
-                    
-                    # Force token refresh
+                    # Reject a non-string access token before refreshing
+                    old_token = self._entry.data["token"].get("access_token", "")
+                    if not isinstance(old_token, str):
+                        raise TypeError("Invalid access token type")
+
                     _LOGGER.debug("Forcing token refresh...")
-                    token_data = coordinator.api_client.oauth_session.token
-                    
-                    # Use our own OAuth2 implementation to refresh token
-                    implementation = HisenseOAuth2Implementation(self.hass)
-                    new_token = await implementation.async_refresh_token(token_data)
-                    
-                    if new_token:
-                        _LOGGER.debug("Token after refresh: ...%s", new_token.get("access_token", "")[-10:])
-                        # Update token in coordinator
-                        coordinator.api_client.oauth_session.token = new_token
-                        # Force update config entry data
-                        self.hass.config_entries.async_update_entry(
-                            self.config_entry,
-                            data={**self.config_entry.data, "token": new_token}
-                        )
-                        _LOGGER.info("Token refreshed successfully")
-                        description_placeholders["message"] = "Token has been refreshed"
-                    else:
-                        _LOGGER.warning("No new token received after refresh")
-                        errors["base"] = "token_refresh_failed"
+                    await async_refresh_entry_token(
+                        self.hass,
+                        self._entry,
+                        HisenseOAuth2Implementation(self.hass),
+                        force=True,
+                    )
+                    _LOGGER.info("Token refreshed successfully")
+                    description_placeholders["message"] = "Token has been refreshed"
                 except Exception as err:
-                    _LOGGER.error("Failed to refresh token: %s", err)
+                    _LOGGER.error("Failed to refresh token: type=%s", type(err).__name__)
                     errors["base"] = "token_refresh_failed"
 
             if not errors:
@@ -123,7 +121,7 @@ class OAuth2FlowHandler(
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Handle a flow start."""
-        _LOGGER.debug("Starting user step with input: %s", user_input)
+        _LOGGER.debug("Starting user step")
         
         await self.async_set_unique_id(DOMAIN)
 
@@ -152,23 +150,19 @@ class OAuth2FlowHandler(
 
         try:
             url = await self._flow_impl.async_generate_authorize_url(self.flow_id)
-            _LOGGER.debug("Generated authorization URL: %s", url)
             return self.async_external_step(step_id="auth", url=url)
         except Exception as err:
-            _LOGGER.error("Failed to generate authorize URL: %s", err)
+            _LOGGER.error("Failed to generate authorize URL: type=%s", type(err).__name__)
             return self.async_abort(reason="authorize_url_fail")
 
     async def async_step_creation(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Handle creation step."""
-        _LOGGER.debug("Starting creation step with user_input: %s", user_input)
+        _LOGGER.debug("Starting creation step")
         return await super().async_step_creation(user_input)
 
     async def async_oauth_create_entry(self, data: dict) -> FlowResult:
         """Create an entry for the flow."""
-        _LOGGER.debug("Creating entry with data: %s", {
-            k: '***' if k in ('token', 'token_type') else v 
-            for k, v in data.items()
-        })
+        _LOGGER.debug("Creating config entry")
         
         return self.async_create_entry(
             title=self.flow_impl.name,

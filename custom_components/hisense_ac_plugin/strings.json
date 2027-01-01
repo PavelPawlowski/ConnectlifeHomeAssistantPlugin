@@ -32,7 +32,8 @@
         },
         "error": {
             "refresh_failed": "Failed to refresh device list",
-            "token_refresh_failed": "Failed to refresh token"
+            "token_refresh_failed": "Failed to refresh token",
+            "not_loaded": "The integration is not loaded, so this action is unavailable. Check the integration error and logs."
         }
     },
     "entity": {

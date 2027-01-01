@@ -32,7 +32,8 @@
         },
         "error": {
             "refresh_failed": "Obnovení seznamu zařízení se nezdařilo",
-            "token_refresh_failed": "Obnovení tokenu se nezdařilo"
+            "token_refresh_failed": "Obnovení tokenu se nezdařilo",
+            "not_loaded": "Integrace není načtená, tuto akci teď nelze provést. Zkontrolujte chybu integrace a logy."
         },
         "success": {
             "device_list_refreshed": "Seznam zařízení byl obnoven",

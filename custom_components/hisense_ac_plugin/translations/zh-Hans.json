@@ -32,7 +32,8 @@
         },
         "error": {
             "refresh_failed": "刷新设备列表失败",
-            "token_refresh_failed": "刷新令牌失败"
+            "token_refresh_failed": "刷新令牌失败",
+            "not_loaded": "集成未加载，无法执行此操作。请检查集成错误和日志。"
         },
         "success": {
             "device_list_refreshed": "设备列表已刷新",

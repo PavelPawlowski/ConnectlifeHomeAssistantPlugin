@@ -244,3 +244,29 @@ class DeviceInfo:
 
 class HisenseApiError(HomeAssistantError):
     """Raised when API request fails."""
+
+
+def error_chain(error: BaseException | None):
+    """Yield an error and the errors it came from; safe against cycles."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        yield error
+        # Same links as a traceback would show
+        error = error.__cause__ or (
+            None if error.__suppress_context__ else error.__context__
+        )
+
+
+def describe_error(error: BaseException) -> str:
+    """Describe an error for the log without its text.
+
+    Messages, URLs and server responses can contain the access token.
+    """
+    *_, cause = error_chain(error)
+    parts = [f"type={type(error).__name__}"]
+    if cause is not error:
+        parts.append(f"cause={type(cause).__name__}")
+    status = getattr(cause, "status", None)
+    parts.append(f"status={status if isinstance(status, int) else None}")
+    return " ".join(parts)

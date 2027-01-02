@@ -7,6 +7,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import HisenseApiClient, DeviceInfo
@@ -14,6 +15,19 @@ from .const import UPDATE_INTERVAL
 from .websocket import HisenseWebSocket
 
 _LOGGER = logging.getLogger(__name__)
+
+def _is_temporary(error: BaseException | None) -> bool:
+    """Tell whether a timeout or recoverable token error caused this failure."""
+    # The API layers wrap errors, so follow the chain to the original one
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, ConfigEntryAuthFailed):
+            return False
+        if isinstance(error, (TimeoutError, ConfigEntryNotReady)):
+            return True
+        error = error.__context__
+    return False
 
 class HisenseACPluginDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching data from the API."""
@@ -36,6 +50,7 @@ class HisenseACPluginDataUpdateCoordinator(DataUpdateCoordinator):
         self._devices: dict[str, DeviceInfo] = {}
         self._websocket: HisenseWebSocket | None = None
         self._websocket_connected = False
+        self.setup_should_retry = False
 
     async def async_setup(self) -> bool:
         """Set up the coordinator."""
@@ -66,6 +81,7 @@ class HisenseACPluginDataUpdateCoordinator(DataUpdateCoordinator):
             return True
         except Exception as error:
             _LOGGER.error("Error setting up coordinator: %s", error)
+            self.setup_should_retry = _is_temporary(error)
             return False
 
     async def _async_update_data(self):
